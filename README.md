@@ -1,6 +1,6 @@
 # Raidlog
 
-Logs the raids you finish (Chambers of Xeric, Theatre of Blood, Tombs of Amascut and The Fractured Archive) to a [Raidlog](https://dev.cetmoe.dev) server: duration, team size, mode or raid level, deaths and points.
+Logs the raids you finish (Chambers of Xeric, Theatre of Blood, Tombs of Amascut and The Fractured Archive) to a [Raidlog](https://raids.cetmoe.dev) server: duration, team size, mode or raid level, deaths and points.
 
 ## Setup
 
@@ -44,7 +44,8 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
   "party": ["Some Player", "Friend"],
   "deaths": 0,
   "points": 21000,
-  "team_points": 40000
+  "team_points": 40000,
+  "chest_item_ids": [27277, 27283]
 }
 ```
 

@@ -6,16 +6,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarClientID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
@@ -26,6 +33,9 @@ import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.PluginMessage;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.Text;
 
 /**
@@ -55,20 +65,11 @@ import net.runelite.client.util.Text;
 )
 public class RaidlogPlugin extends Plugin
 {
-	/**
-	 * Ticks inside a raid before it counts as entered.
-	 */
 	private static final int ENTER_TICKS = 2;
-	/**
-	 * Ticks outside before the raid counts as left: moving between rooms
-	 * briefly looks like being outside.
-	 */
 	private static final int LEAVE_TICKS = 5;
-	/**
-	 * Ticks after the end-of-raid message to wait for the kill count message
-	 * (which names the mode) and other plugins' points.
-	 */
-	private static final int UPLOAD_DELAY_TICKS = 5;
+	private static final int UPLOAD_CAP_TICKS = 1000;
+
+	private static final long HEARTBEAT_MINUTES = 5;
 
 	private static final String POINTS_EVENT = "raidCompletedPoints";
 	private static final String TOA_NAMESPACE = "tombs-of-amascut";
@@ -106,19 +107,24 @@ public class RaidlogPlugin extends Plugin
 	@Inject
 	private RaidUploader uploader;
 
+	@Inject
+	private ConfigManager configManager;
+
+	@Inject
+	private ClientToolbar clientToolbar;
+
+	@Inject
+	private ScheduledExecutorService executor;
+
+	private RaidlogPanel panel;
+	private NavigationButton navButton;
+	private ScheduledFuture<?> heartbeat;
+
 	private RaidSession session;
-	/**
-	 * The raid the player appears to be in but hasn't been for ENTER_TICKS
-	 * yet, and for how long.
-	 */
 	private RaidKind entering;
 	private int enteringTicks;
 	private int absentTicks;
 	private int completedTick;
-	/**
-	 * Check the server connection at the next login, so the result shows in
-	 * chat.
-	 */
 	private boolean checkConnectionOnLogin;
 
 	@Provides
@@ -132,11 +138,19 @@ public class RaidlogPlugin extends Plugin
 	{
 		reset();
 		uploader.startUp(this::getPluginDirectory);
-		checkConnectionOnLogin = true;
-		if (client.getGameState() == GameState.LOGGED_IN)
-		{
-			checkConnection();
-		}
+
+		panel = new RaidlogPanel(config, configManager, uploader);
+		uploader.setListener(panel::refresh);
+		navButton = NavigationButton.builder()
+			.tooltip("Raidlog")
+			.icon(ImageUtil.loadImageResource(getClass(), "panel_icon.png"))
+			.priority(7)
+			.panel(panel)
+			.build();
+		clientToolbar.addNavigation(navButton);
+
+		checkConnection();
+		heartbeat = executor.scheduleWithFixedDelay(uploader::heartbeat, HEARTBEAT_MINUTES, HEARTBEAT_MINUTES, TimeUnit.MINUTES);
 	}
 
 	@Override
@@ -144,7 +158,16 @@ public class RaidlogPlugin extends Plugin
 	{
 		uploadIfFinished();
 		reset();
+		if (heartbeat != null)
+		{
+			heartbeat.cancel(false);
+			heartbeat = null;
+		}
 		uploader.shutDown();
+		uploader.setListener(null);
+		clientToolbar.removeNavigation(navButton);
+		navButton = null;
+		panel = null;
 	}
 
 	private void reset()
@@ -191,10 +214,57 @@ public class RaidlogPlugin extends Plugin
 		}
 
 		if (session != null && session.isCompleted() && !session.isUploaded()
-			&& (session.hasPoints() || client.getTickCount() - completedTick >= UPLOAD_DELAY_TICKS))
+			&& client.getTickCount() - completedTick >= UPLOAD_CAP_TICKS)
 		{
 			upload();
 		}
+	}
+
+	@Subscribe
+	public void onWidgetLoaded(WidgetLoaded event)
+	{
+		RaidKind raid;
+		int inventoryId;
+		switch (event.getGroupId())
+		{
+			case InterfaceID.RAIDS_REWARDS:
+				raid = RaidKind.COX;
+				inventoryId = InventoryID.RAIDS_REWARDS;
+				break;
+			case InterfaceID.TOB_CHESTS:
+				raid = RaidKind.TOB;
+				inventoryId = InventoryID.TOB_CHESTS;
+				break;
+			case InterfaceID.TOA_CHESTS:
+				raid = RaidKind.TOA;
+				inventoryId = InventoryID.TOA_CHESTS;
+				break;
+			case InterfaceID.TFA_CHESTS:
+				raid = RaidKind.TFA;
+				inventoryId = InventoryID.TFA_CHESTS;
+				break;
+			default:
+				return;
+		}
+		if (session == null || session.getRaid() != raid || !session.isCompleted() || session.isUploaded())
+		{
+			return;
+		}
+		ItemContainer chest = client.getItemContainer(inventoryId);
+		if (chest == null)
+		{
+			return;
+		}
+		List<Integer> ids = new ArrayList<>();
+		for (Item item : chest.getItems())
+		{
+			if (item.getId() > 0 && !ids.contains(item.getId()))
+			{
+				ids.add(item.getId());
+			}
+		}
+		log.debug("{} chest: {}", raid, ids);
+		session.setChestItems(ids);
 	}
 
 	@Subscribe
@@ -209,8 +279,6 @@ public class RaidlogPlugin extends Plugin
 
 		if (message.startsWith(RaidMessages.TOA_ENTER))
 		{
-			// A new ToA raid; the last one's values (the raid level varbit
-			// among them) don't carry over.
 			endSession();
 			return;
 		}
@@ -237,10 +305,6 @@ public class RaidlogPlugin extends Plugin
 		}
 	}
 
-	/**
-	 * Points from the Tombs of Amascut and The Fractured Archive plugins, sent
-	 * when a raid ends.
-	 */
 	@Subscribe
 	public void onPluginMessage(PluginMessage event)
 	{
@@ -306,14 +370,7 @@ public class RaidlogPlugin extends Plugin
 			case "serverUrl":
 			case "apiToken":
 				uploader.retryNow();
-				if (client.getGameState() == GameState.LOGGED_IN)
-				{
-					checkConnection();
-				}
-				else
-				{
-					checkConnectionOnLogin = true;
-				}
+				checkConnection();
 				break;
 			default:
 				break;
@@ -322,23 +379,17 @@ public class RaidlogPlugin extends Plugin
 
 	private void checkConnection()
 	{
-		checkConnectionOnLogin = false;
-		if (config.uploadEnabled())
-		{
-			uploader.checkConnection();
-		}
+		boolean loggedIn = client.getGameState() == GameState.LOGGED_IN;
+		checkConnectionOnLogin = !loggedIn;
+		uploader.checkConnection(loggedIn);
 	}
 
-	/**
-	 * The raid the player is inside right now, or null.
-	 */
 	private RaidKind currentRaid()
 	{
 		if (client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 1)
 		{
 			return RaidKind.COX;
 		}
-		// 0 = no party, 1 = in a party outside, 2 = inside, 3 = dead and spectating.
 		if (client.getVarbitValue(VarbitID.TOB_CLIENT_PARTYSTATUS) >= 2)
 		{
 			return RaidKind.TOB;
@@ -347,7 +398,6 @@ public class RaidlogPlugin extends Plugin
 		{
 			return RaidKind.TOA;
 		}
-		// Spectate mode 2 is a third party watching, not in the raid.
 		if (visible(InterfaceID.TfaHud.UNIVERSE) && client.getVarbitValue(VarbitID.TFA_CLIENT_SPECTATE_MODE) < 2)
 		{
 			return RaidKind.TFA;
@@ -369,10 +419,6 @@ public class RaidlogPlugin extends Plugin
 		observe(session);
 	}
 
-	/**
-	 * Reads the team and raid level, which the game keeps up to date during
-	 * the raid.
-	 */
 	private void observe(RaidSession s)
 	{
 		if (client.getLocalPlayer() != null)
@@ -397,11 +443,6 @@ public class RaidlogPlugin extends Plugin
 		}
 	}
 
-	/**
-	 * Reads the party from its slots: slot i's health orb varbit (0 when the
-	 * slot is empty) and name. A name only counts when its slot is filled, so
-	 * names left over from an earlier party are ignored.
-	 */
 	private void seeParty(RaidSession s, int[] orbVarbits, int[] nameVarcs)
 	{
 		int size = 0;
@@ -430,8 +471,6 @@ public class RaidlogPlugin extends Plugin
 	{
 		if (session == null || session.getRaid() != completion.getRaid())
 		{
-			// The end message came before the raid was noticed (e.g. the plugin
-			// was turned on at the very end); log what can still be read.
 			uploadIfFinished();
 			startSession(completion.getRaid());
 		}

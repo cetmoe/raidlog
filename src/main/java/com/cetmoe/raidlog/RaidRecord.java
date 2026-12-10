@@ -65,4 +65,10 @@ public class RaidRecord
 	 */
 	@SerializedName("team_points")
 	Integer teamPoints;
+	/**
+	 * Unique item ids in the reward chest, when it was opened before the raid
+	 * was logged.
+	 */
+	@SerializedName("chest_item_ids")
+	List<Integer> chestItemIds;
 }

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -11,9 +12,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.Getter;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.client.callback.ClientThread;
@@ -65,6 +69,16 @@ class RaidUploader
 	 */
 	private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
 	private ScheduledFuture<?> retryTask;
+
+	@Getter
+	private volatile ConnectionStatus status = ConnectionStatus.OFF;
+	@Getter
+	@Nullable
+	private volatile UploadResult lastUpload;
+	@Setter
+	@Nullable
+	private volatile Runnable listener;
+	private final AtomicInteger checks = new AtomicInteger();
 
 	@Inject
 	RaidUploader(OkHttpClient http, Gson gson, RaidlogConfig config, RaidStore store, ChatMessageManager chatMessageManager, ClientThread clientThread, ScheduledExecutorService executor)
@@ -187,17 +201,34 @@ class RaidUploader
 		}
 	}
 
-	/**
-	 * Checks the server URL and token, and says in chat who they log raids
-	 * for.
-	 */
-	void checkConnection()
+	void checkConnection(boolean announce)
 	{
+		check(announce, false);
+	}
+
+	void heartbeat()
+	{
+		check(false, true);
+	}
+
+	private void check(boolean announce, boolean quiet)
+	{
+		int check = checks.incrementAndGet();
+		if (!config.uploadEnabled())
+		{
+			setStatus(ConnectionStatus.OFF);
+			return;
+		}
 		HttpUrl url = endpoint("api/plugin/me");
 		String token = config.apiToken().trim();
 		if (url == null || token.isEmpty())
 		{
+			setStatus(ConnectionStatus.NOT_SET_UP);
 			return;
+		}
+		if (!quiet)
+		{
+			setStatus(new ConnectionStatus(ConnectionStatus.State.CHECKING, null, url.host()));
 		}
 		Request request = new Request.Builder().url(url).header("Authorization", "Bearer " + token).get().build();
 		http.newCall(request).enqueue(new Callback()
@@ -206,7 +237,15 @@ class RaidUploader
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("raidlog connection check failed", e);
-				chat("Raidlog: could not reach " + url.host() + ".");
+				if (check != checks.get())
+				{
+					return;
+				}
+				setStatus(new ConnectionStatus(ConnectionStatus.State.UNREACHABLE, null, "Could not reach " + url.host() + "."));
+				if (announce)
+				{
+					chat("Raidlog: could not reach " + url.host() + ".");
+				}
 			}
 
 			@Override
@@ -214,18 +253,59 @@ class RaidUploader
 			{
 				try (ResponseBody body = response.body())
 				{
+					if (check != checks.get())
+					{
+						return;
+					}
 					JsonObject json = parse(body);
 					if (response.isSuccessful() && json != null && json.has("username"))
 					{
-						chat("Raidlog: connected to " + url.host() + " as " + json.get("username").getAsString() + ".");
+						String username = json.get("username").getAsString();
+						setStatus(new ConnectionStatus(ConnectionStatus.State.CONNECTED, username, url.host()));
+						if (announce)
+						{
+							chat("Raidlog: connected to " + url.host() + " as " + username + ".");
+						}
+						return;
 					}
-					else
+					String error = errorMessage(response, json);
+					boolean refused = response.code() == 401 || response.code() == 403;
+					setStatus(new ConnectionStatus(
+						refused ? ConnectionStatus.State.REJECTED : ConnectionStatus.State.UNREACHABLE,
+						null,
+						refused ? "The server refused the token: " + error + "." : url.host() + " answered: " + error + "."));
+					if (announce)
 					{
-						chat("Raidlog: " + url.host() + " refused the token: " + errorMessage(response, json));
+						chat("Raidlog: " + url.host() + (refused ? " refused the token: " : " answered: ") + error);
 					}
 				}
 			}
 		});
+	}
+
+	private void setStatus(ConnectionStatus status)
+	{
+		if (status.equals(this.status))
+		{
+			return;
+		}
+		this.status = status;
+		notifyListener();
+	}
+
+	private void setLastUpload(String name, @Nullable String error)
+	{
+		lastUpload = new UploadResult(name, error == null, error, Instant.now());
+		notifyListener();
+	}
+
+	private void notifyListener()
+	{
+		Runnable l = listener;
+		if (l != null)
+		{
+			l.run();
+		}
 	}
 
 	/**
@@ -253,6 +333,7 @@ class RaidUploader
 				log.debug("raidlog upload of {} failed", pending.getId(), e);
 				if (fresh)
 				{
+					setLastUpload(name, "could not reach " + url.host() + ". It is saved and will be retried.");
 					chat("Raidlog: could not reach " + url.host() + "; " + name + " is saved and will be uploaded later.");
 				}
 			}
@@ -267,10 +348,15 @@ class RaidUploader
 					{
 						log.debug("raidlog upload of {} done: {}", pending.getId(), code);
 						removeFromOutbox(pending);
+						setLastUpload(name, null);
 						chat("Raidlog: " + name + " logged.");
 						return;
 					}
 					String error = errorMessage(response, parse(body));
+					if (code == 401 || code == 403)
+					{
+						setStatus(new ConnectionStatus(ConnectionStatus.State.REJECTED, null, "The server refused the token: " + error + "."));
+					}
 					if (code >= 500 || code == 429 || code == 401 || code == 403)
 					{
 						// The server is down or busy, or the token is wrong: the
@@ -278,6 +364,7 @@ class RaidUploader
 						log.debug("raidlog upload of {} not taken yet: {}", pending.getId(), error);
 						if (fresh)
 						{
+							setLastUpload(name, error + ". It is saved and will be retried.");
 							chat("Raidlog: " + name + " was not logged yet: " + error + ". It is saved and will be retried.");
 						}
 					}
@@ -287,6 +374,7 @@ class RaidUploader
 						// won't help. It stays in raids.jsonl.
 						log.warn("raidlog rejected {}: {}", pending.getId(), error);
 						removeFromOutbox(pending);
+						setLastUpload(name, error);
 						chat("Raidlog: " + name + " was not logged: " + error);
 					}
 				}

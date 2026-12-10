@@ -4,14 +4,11 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
-/**
- * What is known about the raid the player is in: snapshotted when it starts,
- * updated while it runs, and completed by the end-of-raid message.
- */
 @Getter
 @RequiredArgsConstructor
 class RaidSession
@@ -19,10 +16,6 @@ class RaidSession
 	private final RaidKind raid;
 	private final Instant startedAt;
 
-	/**
-	 * The most players seen in the party: someone who leaves or dies stays
-	 * counted.
-	 */
 	private int teamSize;
 	private final Set<String> party = new LinkedHashSet<>();
 	private String player;
@@ -34,11 +27,8 @@ class RaidSession
 	private long durationSeconds;
 	private Integer teamPoints;
 	private Integer points;
+	private List<Integer> chestItemIds;
 
-	/**
-	 * Set once the record has been handed to the uploader, so a raid is never
-	 * sent twice.
-	 */
 	private boolean uploaded;
 
 	void seeTeam(int size, Iterable<String> names)
@@ -97,9 +87,9 @@ class RaidSession
 		this.points = points;
 	}
 
-	boolean hasPoints()
+	void setChestItems(List<Integer> itemIds)
 	{
-		return points != null;
+		chestItemIds = itemIds;
 	}
 
 	void markUploaded()
@@ -115,7 +105,6 @@ class RaidSession
 		String mode = this.mode;
 		if (mode == null && (raid == RaidKind.COX || raid == RaidKind.TOB))
 		{
-			// Challenge Mode and Hard/Entry Mode always announce themselves.
 			mode = "normal";
 		}
 		return RaidRecord.builder()
@@ -127,11 +116,11 @@ class RaidSession
 			.teamSize(Math.max(teamSize, 1))
 			.mode(mode)
 			.teamPoints(teamPoints)
-			// Level 0 (no invocations) is a real level; the varbit reads 0 then too.
 			.raidLevel(raid == RaidKind.TOA ? (raidLevel == null ? Integer.valueOf(0) : raidLevel) : null)
 			.party(party.isEmpty() ? null : new ArrayList<>(party))
 			.deaths(deaths)
 			.points(points)
+			.chestItemIds(chestItemIds)
 			.build();
 	}
 }

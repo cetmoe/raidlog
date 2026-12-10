@@ -69,6 +69,11 @@
 			"description": "The whole team's points, with the same sources as points.",
 			"type": "integer",
 			"minimum": 0
+		},
+		"chest_item_ids": {
+			"description": "Unique item ids in the logging player's reward chest. Absent when the chest wasn't opened before the raid was logged.",
+			"type": "array",
+			"items": { "type": "integer", "minimum": 1 }
 		}
 	}
 }

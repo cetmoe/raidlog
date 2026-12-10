@@ -5,29 +5,18 @@ import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 import lombok.Value;
 
-/**
- * Parses the game's end-of-raid chat messages. Messages are passed in with
- * their colour tags already removed.
- */
 final class RaidMessages
 {
 	private static final String TIME = "(?<time>\\d+(?::\\d{1,2}){1,2}(?:\\.\\d+)?)";
 
-	// "Congratulations - your raid is complete!" followed (after a <br>) by
-	// "Team size: 3 players Duration: 25:13.20 ..."
 	static final String COX_COMPLETE = "Congratulations - your raid is complete!";
 	private static final Pattern COX_DURATION = Pattern.compile("Duration: ?" + TIME);
 
-	// The whole raid, downtime included, like CoX's Duration. The game also
-	// sends the challenge time (rooms only) as "... completion time:".
 	private static final Pattern TOB_TOTAL = Pattern.compile("Theatre of Blood(?:: (?<mode>\\w+) Mode)? total completion time: ?" + TIME, Pattern.CASE_INSENSITIVE);
 	private static final Pattern TOA_TOTAL = Pattern.compile("Tombs of Amascut(?:: \\w+ Mode)? total completion time: ?" + TIME, Pattern.CASE_INSENSITIVE);
 	private static final Pattern TFA_TOTAL = Pattern.compile("The Fractured Archive: Total completion time: ?" + TIME, Pattern.CASE_INSENSITIVE);
 
-	// "Wave 'The Maiden of Sugadinis' (Hard Mode) complete! ..."
 	private static final Pattern TOB_WAVE_MODE = Pattern.compile("Wave '.+?' \\((?<mode>\\w+) Mode\\) complete", Pattern.CASE_INSENSITIVE);
-	// "Your completed Theatre of Blood: Hard Mode count is: 12."
-	// "Your completed Chambers of Xeric Challenge Mode count is: 3."
 	private static final Pattern KC = Pattern.compile("Your completed (?<raid>.+?) count is", Pattern.CASE_INSENSITIVE);
 
 	static final String TOA_ENTER = "You enter the Tombs of Amascut";
@@ -41,17 +30,10 @@ final class RaidMessages
 	{
 		RaidKind raid;
 		long durationSeconds;
-		/**
-		 * ToB's mode, when the message names one.
-		 */
 		@Nullable
 		String mode;
 	}
 
-	/**
-	 * The raid this message says just finished, and how long it took; null
-	 * for any other message.
-	 */
 	@Nullable
 	static Completion parseCompletion(String message)
 	{
@@ -82,11 +64,6 @@ final class RaidMessages
 		return null;
 	}
 
-	/**
-	 * The mode a raid message names: ToB's wave and kill count messages, and
-	 * the CoX kill count message ("challenge" for Challenge Mode). Null when
-	 * the message names none.
-	 */
 	@Nullable
 	static String parseMode(RaidKind raid, String message)
 	{
@@ -121,7 +98,6 @@ final class RaidMessages
 				{
 					return "hard";
 				}
-				// Entry Mode was called Story Mode before.
 				return name.contains("entry mode") || name.contains("story mode") ? "entry" : "normal";
 			default:
 				return null;
@@ -149,11 +125,6 @@ final class RaidMessages
 		}
 	}
 
-	/**
-	 * Whole seconds in "m:ss", "h:mm:ss" or either with hundredths
-	 * ("25:13.20"), rounded to the nearest second and at least 1; null if it
-	 * isn't a time.
-	 */
 	@Nullable
 	static Long parseDuration(String s)
 	{

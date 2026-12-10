@@ -24,12 +24,12 @@ public interface RaidlogConfig extends Config
 	@ConfigItem(
 		keyName = "serverUrl",
 		name = "Server URL",
-		description = "Address of your Raidlog server, e.g. https://dev.cetmoe.dev",
+		description = "Address of your Raidlog server, e.g. https://raids.cetmoe.dev",
 		position = 2
 	)
 	default String serverUrl()
 	{
-		return "https://dev.cetmoe.dev";
+		return "https://raids.cetmoe.dev";
 	}
 
 	@ConfigItem(
