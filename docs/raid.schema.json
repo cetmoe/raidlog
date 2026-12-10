@@ -1,6 +1,6 @@
 {
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
-	"$id": "https://github.com/cetmoe/raidlog-plugin/blob/master/docs/raid.schema.json",
+	"$id": "https://github.com/cetmoe/raidlog/blob/master/docs/raid.schema.json",
 	"title": "Raidlog raid",
 	"description": "One finished Old School RuneScape raid, as the Raidlog RuneLite plugin writes it to raids.jsonl and POSTs it to a server. A missing optional field means the value is unknown. Consumers should ignore fields they don't know: later versions of the same major version only add fields.",
 	"type": "object",
