@@ -17,7 +17,7 @@ Logs the raids you finish (Chambers of Xeric, Theatre of Blood, Tombs of Amascut
 | ToA | Total completion time | Party orbs and names | Raid level varbit | From the [Tombs of Amascut](https://runelite.net/plugin-hub/show/tombs-of-amascut) plugin's points tracker, if installed |
 | TFA | Total completion time | Party orbs and names | (none) | From [The Fractured Archive](https://runelite.net/plugin-hub/show/the-fractured-archive) plugin's points tracker, if installed and allowed to share points with other plugins |
 
-Each party member running the plugin uploads the same raid; the server merges them into one raid with everyone in it.
+Party names are only used for team size and kept in the saved file; uploads never include other players' names.
 
 ## Saved raids
 
@@ -49,6 +49,6 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
 }
 ```
 
-A field that isn't known is left out. Uploads leave out `party` when **Send party names** is off; the saved file always has it. `id` stays the same across upload retries, so a server should use it to avoid logging a raid twice.
+A field that isn't known is left out. Uploads always leave out `party`; only the saved file has it. `id` stays the same across upload retries, so a server should use it to avoid logging a raid twice.
 
 Uploads are sent as `POST <server URL>/api/plugin/raids` with the header `Authorization: Bearer <API token>`. Any server that accepts this request can receive raids from the plugin.

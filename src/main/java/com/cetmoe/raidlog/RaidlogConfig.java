@@ -45,21 +45,10 @@ public interface RaidlogConfig extends Config
 	}
 
 	@ConfigItem(
-		keyName = "sendPartyNames",
-		name = "Send party names",
-		description = "Include your raid party's names, so the server can tell apart raids that finished at the same time and merge your party's uploads into one raid",
-		position = 4
-	)
-	default boolean sendPartyNames()
-	{
-		return true;
-	}
-
-	@ConfigItem(
 		keyName = "chatMessages",
 		name = "Chat messages",
 		description = "Say in the chatbox when a raid is logged or an upload fails",
-		position = 5
+		position = 4
 	)
 	default boolean chatMessages()
 	{

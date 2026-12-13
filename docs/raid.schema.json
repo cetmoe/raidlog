@@ -51,7 +51,7 @@
 			"minimum": 1
 		},
 		"party": {
-			"description": "Display names of the players in the raid, the logging player included. May be absent: the player can choose not to share it, and CoX doesn't give names.",
+			"description": "Display names of the players in the raid, the logging player included. Only in the saved file: the plugin never uploads it. Absent for cox, which doesn't give names.",
 			"type": "array",
 			"items": { "type": "string" }
 		},

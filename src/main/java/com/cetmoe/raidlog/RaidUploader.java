@@ -142,7 +142,8 @@ class RaidUploader
 			{
 				return;
 			}
-			RaidRecord body = config.sendPartyNames() ? record : record.toBuilder().party(null).build();
+			// Other players' names stay in the saved file only; they are never uploaded.
+			RaidRecord body = record.toBuilder().party(null).build();
 			RaidStore.Pending pending = new RaidStore.Pending(record.getId(), record.getRaid(), gson.toJson(body));
 			try
 			{
