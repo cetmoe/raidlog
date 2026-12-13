@@ -25,6 +25,7 @@ class RaidSession
 
 	private Instant completedAt;
 	private long durationSeconds;
+	private int world;
 	private Integer teamPoints;
 	private Integer points;
 	private List<Integer> chestItemIds;
@@ -75,10 +76,20 @@ class RaidSession
 		return completedAt != null;
 	}
 
-	void complete(Instant at, long durationSeconds)
+	void complete(Instant at, long durationSeconds, int world)
 	{
 		this.completedAt = at;
 		this.durationSeconds = durationSeconds;
+		this.world = world;
+	}
+
+	/**
+	 * Built only from what every party member sees the same way: the raid,
+	 * the world, the team size and the game's completion time.
+	 */
+	String raidKey()
+	{
+		return raid.getApiName() + ":" + world + ":" + Math.max(teamSize, 1) + ":" + durationSeconds;
 	}
 
 	void setPoints(int teamPoints, int points)
@@ -109,6 +120,7 @@ class RaidSession
 		}
 		return RaidRecord.builder()
 			.id(id)
+			.raidKey(raidKey())
 			.player(player)
 			.raid(raid.getApiName())
 			.completedAt(DateTimeFormatter.ISO_INSTANT.format(completedAt))

@@ -27,6 +27,14 @@ public class RaidRecord
 	 */
 	String id;
 	/**
+	 * The same for every party member's upload of one raid: raid, world, team
+	 * size and completion time in seconds, e.g. "toa:302:4:1834". Not unique
+	 * on its own; a server should match it only among raids that finished
+	 * close together.
+	 */
+	@SerializedName("raid_key")
+	String raidKey;
+	/**
 	 * The name of the player who logged the raid.
 	 */
 	String player;

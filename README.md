@@ -17,7 +17,7 @@ Logs the raids you finish (Chambers of Xeric, Theatre of Blood, Tombs of Amascut
 | ToA | Total completion time | Party orbs and names | Raid level varbit | From the [Tombs of Amascut](https://runelite.net/plugin-hub/show/tombs-of-amascut) plugin's points tracker, if installed |
 | TFA | Total completion time | Party orbs and names | (none) | From [The Fractured Archive](https://runelite.net/plugin-hub/show/the-fractured-archive) plugin's points tracker, if installed and allowed to share points with other plugins |
 
-Party names are only used for team size and kept in the saved file; uploads never include other players' names.
+Party names are only used for team size and kept in the saved file; uploads never include other players' names. Party members' uploads of the same raid share a `raid_key` instead (see below).
 
 ## Saved raids
 
@@ -35,6 +35,7 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
   "format": "raidlog-raid",
   "version": 1,
   "id": "0b6c2a4e-6f0e-4d8a-9a51-3d4c3f6a9b21",
+  "raid_key": "toa:302:2:1800",
   "player": "Some Player",
   "raid": "toa",
   "raid_level": 300,
@@ -49,6 +50,6 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
 }
 ```
 
-A field that isn't known is left out. Uploads always leave out `party`; only the saved file has it. `id` stays the same across upload retries, so a server should use it to avoid logging a raid twice.
+A field that isn't known is left out. Uploads always leave out `party`; only the saved file has it. `id` stays the same across upload retries, so a server should use it to avoid logging a raid twice. `raid_key` is the same in every party member's upload of one raid (raid, world, team size and the game's completion time in whole seconds), so a server can merge those uploads into one raid; it isn't unique on its own, so only match it among raids whose `completed_at` is close together.
 
 Uploads are sent as `POST <server URL>/api/plugin/raids` with the header `Authorization: Bearer <API token>`. Any server that accepts this request can receive raids from the plugin.

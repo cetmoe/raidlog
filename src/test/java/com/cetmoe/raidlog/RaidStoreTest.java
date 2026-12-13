@@ -40,7 +40,7 @@ public class RaidStoreTest
 		s.setPlayer("Some Player");
 		s.seeTeam(2, java.util.Arrays.asList("Some Player", "Friend"));
 		s.setRaidLevel(300);
-		s.complete(Instant.parse("2026-11-29T18:30:00Z"), 1800);
+		s.complete(Instant.parse("2026-11-29T18:30:00Z"), 1800, 302);
 		s.setPoints(40000, 21000);
 		return s.toRecord(id);
 	}
@@ -57,6 +57,7 @@ public class RaidStoreTest
 		assertEquals("raidlog-raid", json.get("format").getAsString());
 		assertEquals(1, json.get("version").getAsInt());
 		assertEquals("a", json.get("id").getAsString());
+		assertEquals("toa:302:2:1800", json.get("raid_key").getAsString());
 		assertEquals("Some Player", json.get("player").getAsString());
 		assertEquals("toa", json.get("raid").getAsString());
 		assertEquals(300, json.get("raid_level").getAsInt());

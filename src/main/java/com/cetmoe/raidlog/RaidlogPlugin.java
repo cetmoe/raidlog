@@ -479,7 +479,7 @@ public class RaidlogPlugin extends Plugin
 			return;
 		}
 		observe(session);
-		session.complete(Instant.now(), completion.getDurationSeconds());
+		session.complete(Instant.now(), completion.getDurationSeconds(), client.getWorld());
 		session.setMode(completion.getMode());
 		if (completion.getRaid() == RaidKind.COX)
 		{

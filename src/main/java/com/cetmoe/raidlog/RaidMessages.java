@@ -135,10 +135,12 @@ final class RaidMessages
 		}
 		try
 		{
-			double seconds = Double.parseDouble(parts[parts.length - 1]);
+			// Whole seconds, fraction dropped, so a player with precise timing on
+			// (25:31.80) gets the same number as one with it off (25:31).
+			long seconds = (long) Double.parseDouble(parts[parts.length - 1]);
 			long minutes = Long.parseLong(parts[parts.length - 2]);
 			long hours = parts.length == 3 ? Long.parseLong(parts[0]) : 0;
-			long total = Math.round(hours * 3600 + minutes * 60 + seconds);
+			long total = hours * 3600 + minutes * 60 + seconds;
 			return Math.max(total, 1);
 		}
 		catch (NumberFormatException e)
