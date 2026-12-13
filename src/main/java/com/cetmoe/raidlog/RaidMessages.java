@@ -135,8 +135,7 @@ final class RaidMessages
 		}
 		try
 		{
-			// Whole seconds, fraction dropped, so a player with precise timing on
-			// (25:31.80) gets the same number as one with it off (25:31).
+			// Truncate so precise timing on and off agree.
 			long seconds = (long) Double.parseDouble(parts[parts.length - 1]);
 			long minutes = Long.parseLong(parts[parts.length - 2]);
 			long hours = parts.length == 3 ? Long.parseLong(parts[0]) : 0;

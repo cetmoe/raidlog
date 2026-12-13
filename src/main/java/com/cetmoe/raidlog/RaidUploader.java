@@ -142,7 +142,7 @@ class RaidUploader
 			{
 				return;
 			}
-			// Other players' names stay in the saved file only; they are never uploaded.
+			// Never upload other players' names.
 			RaidRecord body = record.toBuilder().party(null).build();
 			RaidStore.Pending pending = new RaidStore.Pending(record.getId(), record.getRaid(), gson.toJson(body));
 			try

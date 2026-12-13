@@ -1,7 +1,9 @@
 package com.cetmoe.raidlog;
 
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -13,6 +15,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 class RaidSession
 {
+	private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm").withZone(ZoneOffset.UTC);
+
 	private final RaidKind raid;
 	private final Instant startedAt;
 
@@ -84,12 +88,13 @@ class RaidSession
 	}
 
 	/**
-	 * Built only from what every party member sees the same way: the raid,
-	 * the world, the team size and the game's completion time.
+	 * The same for every party member.
 	 */
 	String raidKey()
 	{
-		return raid.getApiName() + ":" + world + ":" + Math.max(teamSize, 1) + ":" + durationSeconds;
+		Instant minute = completedAt.plusSeconds(30).truncatedTo(ChronoUnit.MINUTES);
+		return raid.getApiName() + ":" + world + ":" + Math.max(teamSize, 1) + ":" + durationSeconds + ":"
+			+ MINUTE.format(minute);
 	}
 
 	void setPoints(int teamPoints, int points)

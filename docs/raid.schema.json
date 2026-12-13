@@ -51,9 +51,9 @@
 			"minimum": 1
 		},
 		"raid_key": {
-			"description": "The same in every party member's upload of one raid: raid, world, team size and the game's completion time in whole seconds, joined by colons. Not unique on its own: match it only among raids whose completed_at is close together.",
+			"description": "The same in every party member's upload of one raid: raid, world, team size, the game's completion time in whole seconds and completed_at rounded to the nearest minute (UTC), joined by colons. Players' clocks can round to different minutes.",
 			"type": "string",
-			"pattern": "^[a-z]+:\\d+:\\d+:\\d+$"
+			"pattern": "^[a-z]+:\\d+:\\d+:\\d+:\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$"
 		},
 		"party": {
 			"description": "Display names of the players in the raid, the logging player included. Only in the saved file: the plugin never uploads it. Absent for cox, which doesn't give names.",

@@ -35,7 +35,7 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
   "format": "raidlog-raid",
   "version": 1,
   "id": "0b6c2a4e-6f0e-4d8a-9a51-3d4c3f6a9b21",
-  "raid_key": "toa:302:2:1800",
+  "raid_key": "toa:302:2:1800:2026-11-29T18:30",
   "player": "Some Player",
   "raid": "toa",
   "raid_level": 300,
@@ -50,6 +50,6 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
 }
 ```
 
-A field that isn't known is left out. Uploads always leave out `party`; only the saved file has it. `id` stays the same across upload retries, so a server should use it to avoid logging a raid twice. `raid_key` is the same in every party member's upload of one raid (raid, world, team size and the game's completion time in whole seconds), so a server can merge those uploads into one raid; it isn't unique on its own, so only match it among raids whose `completed_at` is close together.
+A field that isn't known is left out. Uploads always leave out `party`; only the saved file has it. `id` stays the same across upload retries, so a server should use it to avoid logging a raid twice. `raid_key` is the same in every party member's upload of one raid (raid, world, team size, the game's completion time in whole seconds, and `completed_at` rounded to the nearest minute in UTC), so a server can merge those uploads into one raid. Players whose clocks differ can round to different minutes, so a server may also want to match keys one minute apart.
 
 Uploads are sent as `POST <server URL>/api/plugin/raids` with the header `Authorization: Bearer <API token>`. Any server that accepts this request can receive raids from the plugin.

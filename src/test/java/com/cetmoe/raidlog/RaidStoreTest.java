@@ -57,7 +57,7 @@ public class RaidStoreTest
 		assertEquals("raidlog-raid", json.get("format").getAsString());
 		assertEquals(1, json.get("version").getAsInt());
 		assertEquals("a", json.get("id").getAsString());
-		assertEquals("toa:302:2:1800", json.get("raid_key").getAsString());
+		assertEquals("toa:302:2:1800:2026-11-29T18:30", json.get("raid_key").getAsString());
 		assertEquals("Some Player", json.get("player").getAsString());
 		assertEquals("toa", json.get("raid").getAsString());
 		assertEquals(300, json.get("raid_level").getAsInt());
