@@ -20,6 +20,7 @@ import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
@@ -48,9 +49,10 @@ import net.runelite.client.util.Text;
  * <li>Start: the player has been inside a raid for a couple of ticks. Team
  * size, party and raid level are read then and on every tick after.</li>
  * <li>End: the game's end-of-raid message gives the duration; CoX points are
- * read from the game at that moment. ToA and TFA points come from the Tombs of
- * Amascut and Fractured Archive plugins, which broadcast them when the raid
- * ends, so the upload waits a few ticks for them.</li>
+ * read from the game at that moment. ToA personal points come from the game when
+ * the raid ends; the game never sends the ToA team total. TFA points come from
+ * the Fractured Archive plugin, which broadcasts them when the raid ends, so
+ * the upload waits a few ticks for them.</li>
  * <li>Reset: on leaving the raid (after a few ticks outside, to ride out
  * loading between rooms), hopping or logging out. A finished raid not yet
  * uploaded is uploaded first.</li>
@@ -72,7 +74,6 @@ public class RaidlogPlugin extends Plugin
 	private static final long HEARTBEAT_MINUTES = 5;
 
 	private static final String POINTS_EVENT = "raidCompletedPoints";
-	private static final String TOA_NAMESPACE = "tombs-of-amascut";
 	private static final String TFA_NAMESPACE = "the-fractured-archive";
 
 	private static final int[] TOB_SLOTS = {
@@ -308,32 +309,32 @@ public class RaidlogPlugin extends Plugin
 	@Subscribe
 	public void onPluginMessage(PluginMessage event)
 	{
-		if (!POINTS_EVENT.equals(event.getName()))
+		if (!POINTS_EVENT.equals(event.getName()) || !TFA_NAMESPACE.equals(event.getNamespace()))
 		{
 			return;
-		}
-		RaidKind kind;
-		switch (event.getNamespace())
-		{
-			case TOA_NAMESPACE:
-				kind = RaidKind.TOA;
-				break;
-			case TFA_NAMESPACE:
-				kind = RaidKind.TFA;
-				break;
-			default:
-				return;
 		}
 		Map<String, Object> data = event.getData();
 		Object total = data.get("totalPoints");
 		Object personal = data.get("personalPoints");
-		if (session == null || session.getRaid() != kind || session.isUploaded()
+		if (session == null || session.getRaid() != RaidKind.TFA || session.isUploaded()
 			|| !(total instanceof Number) || !(personal instanceof Number))
 		{
-			log.debug("ignoring {} points (session {})", kind, session == null ? null : session.getRaid());
+			log.debug("ignoring tfa points (session {})", session == null ? null : session.getRaid());
 			return;
 		}
 		session.setPoints(((Number) total).intValue(), ((Number) personal).intValue());
+	}
+
+	@Subscribe
+	public void onVarbitChanged(VarbitChanged event)
+	{
+		// the game sends toa personal points once, at the end of the raid
+		if (event.getVarpId() != VarPlayerID.TOA_PERSONAL_CONTRIBUTION || event.getValue() <= 0
+			|| session == null || session.getRaid() != RaidKind.TOA || session.isUploaded())
+		{
+			return;
+		}
+		session.setPoints(null, event.getValue());
 	}
 
 	@Subscribe

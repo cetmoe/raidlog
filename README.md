@@ -14,7 +14,7 @@ Logs the raids you finish (Chambers of Xeric, Theatre of Blood, Tombs of Amascut
 |---|---|---|---|---|
 | CoX | End-of-raid message | Party size varbit | Kill count message | Game (team and personal) |
 | ToB | Total completion time | Party orbs and names | Wave / kill count messages | No points (MVPs not tracked) |
-| ToA | Total completion time | Party orbs and names | Raid level varbit | From the [Tombs of Amascut](https://runelite.net/plugin-hub/show/tombs-of-amascut) plugin's points tracker, if installed |
+| ToA | Total completion time | Party orbs and names | Raid level varbit | Personal points from the game at the end of the raid; no team points (the game doesn't send them) |
 | TFA | Total completion time | Party orbs and names | (none) | From [The Fractured Archive](https://runelite.net/plugin-hub/show/the-fractured-archive) plugin's points tracker, if installed and allowed to share points with other plugins |
 
 Party names are only used for team size and kept in the saved file; uploads never include other players' names. Party members' uploads of the same raid share a `raid_key` instead (see below).
@@ -45,7 +45,6 @@ Each line of `raids.jsonl`, and each upload, is a raid in the same JSON format, 
   "party": ["Some Player", "Friend"],
   "deaths": 0,
   "points": 21000,
-  "team_points": 40000,
   "chest_item_ids": [27277, 27283]
 }
 ```

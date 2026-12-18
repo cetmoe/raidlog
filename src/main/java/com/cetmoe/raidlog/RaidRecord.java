@@ -62,11 +62,11 @@ public class RaidRecord
 	 */
 	int deaths;
 	/**
-	 * The player's points: cox from the game, toa and tfa from another plugin.
+	 * The player's points: cox and toa from the game, tfa from another plugin.
 	 */
 	Integer points;
 	/**
-	 * The whole team's points: cox from the game, toa and tfa from another plugin.
+	 * The whole team's points: cox from the game, tfa from another plugin, none for toa.
 	 */
 	@SerializedName("team_points")
 	Integer teamPoints;

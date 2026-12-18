@@ -65,12 +65,12 @@
 			"minimum": 0
 		},
 		"points": {
-			"description": "The logging player's points. cox from the game; toa and tfa from another plugin, so often absent. Never present for tob.",
+			"description": "The logging player's points. cox and toa from the game; tfa from another plugin, so often absent. Never present for tob.",
 			"type": "integer",
 			"minimum": 0
 		},
 		"team_points": {
-			"description": "The whole team's points, with the same sources as points.",
+			"description": "The whole team's points. cox from the game; tfa from another plugin. Never present for tob or toa.",
 			"type": "integer",
 			"minimum": 0
 		},

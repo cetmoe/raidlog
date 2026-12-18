@@ -97,7 +97,7 @@ class RaidSession
 			+ MINUTE.format(minute);
 	}
 
-	void setPoints(int teamPoints, int points)
+	void setPoints(Integer teamPoints, int points)
 	{
 		this.teamPoints = teamPoints;
 		this.points = points;
