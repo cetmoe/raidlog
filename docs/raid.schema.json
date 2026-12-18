@@ -51,7 +51,7 @@
 			"minimum": 1
 		},
 		"raid_key": {
-			"description": "The same in every party member's upload of one raid.",
+			"description": "The same in every party member's upload of one raid. A hint for matching uploads, not a unique id: unrelated raids can share it, and clock differences can split one raid.",
 			"type": "string"
 		},
 		"party": {
@@ -60,9 +60,13 @@
 			"items": { "type": "string" }
 		},
 		"deaths": {
-			"description": "How many times the logging player died.",
+			"description": "How many times the logging player died. Only those seen when partial is true.",
 			"type": "integer",
 			"minimum": 0
+		},
+		"partial": {
+			"description": "True when tracking began after the raid started (plugin turned on or logged in mid-raid), so deaths and team_size may be too low. Absent otherwise.",
+			"const": true
 		},
 		"points": {
 			"description": "The logging player's points. cox and toa from the game; tfa from another plugin, so often absent. Never present for tob.",
@@ -73,6 +77,10 @@
 			"description": "The whole team's points. cox from the game; tfa from another plugin. Never present for tob or toa.",
 			"type": "integer",
 			"minimum": 0
+		},
+		"points_accurate": {
+			"description": "tfa only: whether The Fractured Archive plugin had every party member's damage (true) or had to estimate the points (false). Absent when unknown.",
+			"type": "boolean"
 		},
 		"chest_item_ids": {
 			"description": "Unique item ids in the logging player's reward chest. Absent when the chest wasn't opened before the raid was logged.",

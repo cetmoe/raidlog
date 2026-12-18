@@ -27,7 +27,8 @@ public class RaidRecord
 	 */
 	String id;
 	/**
-	 * The same for every party member's upload of one raid.
+	 * The same for every party member's upload of one raid: a hint for
+	 * matching uploads, not a unique id.
 	 */
 	@SerializedName("raid_key")
 	String raidKey;
@@ -58,9 +59,14 @@ public class RaidRecord
 	List<String> party;
 
 	/**
-	 * The player's deaths.
+	 * The player's deaths; only those seen, when partial.
 	 */
 	int deaths;
+	/**
+	 * True when tracking began after the raid started (plugin turned on or
+	 * logged in mid-raid), so deaths and team size may be too low.
+	 */
+	Boolean partial;
 	/**
 	 * The player's points: cox and toa from the game, tfa from another plugin.
 	 */
@@ -70,6 +76,11 @@ public class RaidRecord
 	 */
 	@SerializedName("team_points")
 	Integer teamPoints;
+	/**
+	 * tfa only: false when the points tracker had to estimate the points.
+	 */
+	@SerializedName("points_accurate")
+	Boolean pointsAccurate;
 	/**
 	 * Unique item ids in the reward chest, when it was opened before the raid
 	 * was logged.

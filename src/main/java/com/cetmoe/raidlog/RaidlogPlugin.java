@@ -57,6 +57,10 @@ import net.runelite.client.util.Text;
  * loading between rooms), hopping or logging out. A finished raid not yet
  * uploaded is uploaded first.</li>
  * </ul>
+ * A finished raid is saved as a draft at once and again as points and chest
+ * items arrive, so a crash or turning the plugin off can't lose it; drafts
+ * left over are logged when the plugin next starts. A raid first seen after
+ * it began (plugin turned on or logged in mid-raid) is marked partial.
  */
 @Slf4j
 @PluginDescriptor(
@@ -127,6 +131,8 @@ public class RaidlogPlugin extends Plugin
 	private int absentTicks;
 	private int completedTick;
 	private boolean checkConnectionOnLogin;
+	// Seen outside a raid since logging in, so a raid entered now is seen from its start.
+	private boolean sawOutside;
 
 	@Provides
 	RaidlogConfig provideConfig(ConfigManager configManager)
@@ -138,6 +144,7 @@ public class RaidlogPlugin extends Plugin
 	protected void startUp()
 	{
 		reset();
+		sawOutside = false;
 		uploader.startUp(this::getPluginDirectory);
 
 		panel = new RaidlogPanel(config, configManager, uploader);
@@ -157,8 +164,7 @@ public class RaidlogPlugin extends Plugin
 	@Override
 	protected void shutDown()
 	{
-		uploadIfFinished();
-		reset();
+		// Runs on the Swing thread, so leave the session alone: its draft is logged on the next start.
 		if (heartbeat != null)
 		{
 			heartbeat.cancel(false);
@@ -183,6 +189,10 @@ public class RaidlogPlugin extends Plugin
 	public void onGameTick(GameTick e)
 	{
 		RaidKind here = currentRaid();
+		if (here == null)
+		{
+			sawOutside = true;
+		}
 
 		if (session != null)
 		{
@@ -266,6 +276,7 @@ public class RaidlogPlugin extends Plugin
 		}
 		log.debug("{} chest: {}", raid, ids);
 		session.setChestItems(ids);
+		saveDraft();
 	}
 
 	@Subscribe
@@ -291,9 +302,11 @@ public class RaidlogPlugin extends Plugin
 			return;
 		}
 
-		if (session != null && !session.isUploaded())
+		String mode = session == null || session.isUploaded() ? null : RaidMessages.parseMode(session.getRaid(), message);
+		if (mode != null && !mode.equals(session.getMode()))
 		{
-			session.setMode(RaidMessages.parseMode(session.getRaid(), message));
+			session.setMode(mode);
+			saveDraft();
 		}
 	}
 
@@ -316,6 +329,7 @@ public class RaidlogPlugin extends Plugin
 		Map<String, Object> data = event.getData();
 		Object total = data.get("totalPoints");
 		Object personal = data.get("personalPoints");
+		Object accurate = data.get("accurate");
 		if (session == null || session.getRaid() != RaidKind.TFA || session.isUploaded()
 			|| !(total instanceof Number) || !(personal instanceof Number))
 		{
@@ -323,6 +337,8 @@ public class RaidlogPlugin extends Plugin
 			return;
 		}
 		session.setPoints(((Number) total).intValue(), ((Number) personal).intValue());
+		session.setPointsAccurate(accurate instanceof Boolean ? (Boolean) accurate : null);
+		saveDraft();
 	}
 
 	@Subscribe
@@ -335,6 +351,7 @@ public class RaidlogPlugin extends Plugin
 			return;
 		}
 		session.setPoints(null, event.getValue());
+		saveDraft();
 	}
 
 	@Subscribe
@@ -343,8 +360,16 @@ public class RaidlogPlugin extends Plugin
 		switch (event.getGameState())
 		{
 			case LOGIN_SCREEN:
-			case HOPPING:
+				// A different account may log in next.
+				checkConnectionOnLogin = true;
+				sawOutside = false;
+				endSession();
+				break;
 			case CONNECTION_LOST:
+				sawOutside = false;
+				endSession();
+				break;
+			case HOPPING:
 				endSession();
 				break;
 			case LOGGED_IN:
@@ -370,7 +395,7 @@ public class RaidlogPlugin extends Plugin
 			case "uploadEnabled":
 			case "serverUrl":
 			case "apiToken":
-				uploader.retryNow();
+				uploader.settingsChanged();
 				checkConnection();
 				break;
 			default:
@@ -416,6 +441,10 @@ public class RaidlogPlugin extends Plugin
 	{
 		log.debug("entered {}", raid);
 		session = new RaidSession(raid, Instant.now());
+		if (!sawOutside)
+		{
+			session.markPartial();
+		}
 		absentTicks = 0;
 		observe(session);
 	}
@@ -474,13 +503,15 @@ public class RaidlogPlugin extends Plugin
 		{
 			uploadIfFinished();
 			startSession(completion.getRaid());
+			// Only seen at its end.
+			session.markPartial();
 		}
 		if (session.isCompleted())
 		{
 			return;
 		}
 		observe(session);
-		session.complete(Instant.now(), completion.getDurationSeconds(), client.getWorld());
+		session.complete(UUID.randomUUID().toString(), Instant.now(), completion.getDurationSeconds(), client.getWorld());
 		session.setMode(completion.getMode());
 		if (completion.getRaid() == RaidKind.COX)
 		{
@@ -489,6 +520,7 @@ public class RaidlogPlugin extends Plugin
 				client.getVarpValue(VarPlayerID.RAIDS_PLAYERSCORE));
 		}
 		completedTick = client.getTickCount();
+		saveDraft();
 		log.debug("{} complete in {}s", completion.getRaid(), completion.getDurationSeconds());
 	}
 
@@ -509,6 +541,14 @@ public class RaidlogPlugin extends Plugin
 	private void upload()
 	{
 		session.markUploaded();
-		uploader.submit(session.toRecord(UUID.randomUUID().toString()));
+		uploader.submit(session.toRecord());
+	}
+
+	private void saveDraft()
+	{
+		if (session != null && session.isCompleted() && !session.isUploaded())
+		{
+			uploader.saveDraft(session.toRecord());
+		}
 	}
 }

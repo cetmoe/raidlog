@@ -26,24 +26,32 @@ class RaidSession
 	private Integer raidLevel;
 	private String mode;
 	private int deaths;
+	private boolean partial;
 
+	private String id;
 	private Instant completedAt;
 	private long durationSeconds;
 	private int world;
 	private Integer teamPoints;
 	private Integer points;
+	private Boolean pointsAccurate;
 	private List<Integer> chestItemIds;
 
 	private boolean uploaded;
 
 	void seeTeam(int size, Iterable<String> names)
 	{
+		// Most players at once, not every name seen.
 		teamSize = Math.max(teamSize, size);
 		for (String n : names)
 		{
 			party.add(n);
 		}
-		teamSize = Math.max(teamSize, party.size());
+	}
+
+	void markPartial()
+	{
+		partial = true;
 	}
 
 	void setPlayer(String name)
@@ -80,8 +88,9 @@ class RaidSession
 		return completedAt != null;
 	}
 
-	void complete(Instant at, long durationSeconds, int world)
+	void complete(String id, Instant at, long durationSeconds, int world)
 	{
+		this.id = id;
 		this.completedAt = at;
 		this.durationSeconds = durationSeconds;
 		this.world = world;
@@ -103,6 +112,11 @@ class RaidSession
 		this.points = points;
 	}
 
+	void setPointsAccurate(Boolean accurate)
+	{
+		pointsAccurate = accurate;
+	}
+
 	void setChestItems(List<Integer> itemIds)
 	{
 		chestItemIds = itemIds;
@@ -114,10 +128,11 @@ class RaidSession
 	}
 
 	/**
-	 * The finished raid, party names included.
+	 * The finished raid, party names included. Unknown values are left null.
 	 */
-	RaidRecord toRecord(String id)
+	RaidRecord toRecord()
 	{
+		// The kill count message gives cox and tob modes; it's nearly always seen, and a server needs one.
 		String mode = this.mode;
 		if (mode == null && (raid == RaidKind.COX || raid == RaidKind.TOB))
 		{
@@ -133,10 +148,12 @@ class RaidSession
 			.teamSize(Math.max(teamSize, 1))
 			.mode(mode)
 			.teamPoints(teamPoints)
-			.raidLevel(raid == RaidKind.TOA ? (raidLevel == null ? Integer.valueOf(0) : raidLevel) : null)
+			.raidLevel(raid == RaidKind.TOA ? raidLevel : null)
 			.party(party.isEmpty() ? null : new ArrayList<>(party))
 			.deaths(deaths)
+			.partial(partial ? Boolean.TRUE : null)
 			.points(points)
+			.pointsAccurate(pointsAccurate)
 			.chestItemIds(chestItemIds)
 			.build();
 	}

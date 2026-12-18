@@ -114,7 +114,10 @@ class RaidlogPanel extends PluginPanel
 			case NOT_SET_UP:
 				color = ColorScheme.MEDIUM_GRAY_COLOR;
 				title = "Not set up";
-				detail = "Follow the steps below.";
+				if (detail == null)
+				{
+					detail = "Follow the steps below.";
+				}
 				break;
 			case OFF:
 			default:
@@ -171,7 +174,7 @@ class RaidlogPanel extends PluginPanel
 		{
 			return;
 		}
-		uploadSection.add(header("LAST RAID"), BorderLayout.NORTH);
+		uploadSection.add(header("LAST UPLOAD"), BorderLayout.NORTH);
 		JPanel card = card();
 		JPanel top = new JPanel(new BorderLayout());
 		top.setOpaque(false);

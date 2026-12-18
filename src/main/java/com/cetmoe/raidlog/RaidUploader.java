@@ -1,6 +1,7 @@
 package com.cetmoe.raidlog;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import java.io.IOException;
@@ -39,12 +40,15 @@ import okhttp3.ResponseBody;
 /**
  * Saves finished raids to file and sends them to the Raidlog server.
  * <p>
- * Each raid is appended to raids.jsonl and, when uploading is on, put in the
- * outbox before it is sent. It leaves the outbox once the server takes it (or
- * rejects it for good), so a raid finished without a connection, or while the
- * server is down, is sent by a later retry: every few minutes, and when the
- * plugin starts or its server settings change. Sending a raid again is safe:
- * the server recognises a raid it already has by its id.
+ * A raid is saved as a draft the moment it finishes. When it is logged it is
+ * appended to raids.jsonl and, when uploading is on, put in the outbox before
+ * it is sent; then the draft goes. Drafts left by a crash are logged when the
+ * plugin next starts. A raid leaves the outbox once the server takes it, or
+ * moves to rejected/ if the server refuses it as invalid, so a raid finished
+ * without a connection, or while the server is down, is sent by a later retry:
+ * every few minutes, and when the plugin starts or its server settings change.
+ * A retry only sends raids meant for the server and account now set up.
+ * Sending a raid again is safe: the server recognises a raid it already has.
  * <p>
  * Disk IO runs on the executor and requests on OkHttp's threads.
  */
@@ -68,7 +72,14 @@ class RaidUploader
 	 * at once.
 	 */
 	private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+	private final Set<Call> calls = ConcurrentHashMap.newKeySet();
 	private ScheduledFuture<?> retryTask;
+	private volatile boolean running;
+	/**
+	 * Bumped on shutdown and settings changes; answers to older requests
+	 * don't touch the status, chat or outbox.
+	 */
+	private final AtomicInteger generation = new AtomicInteger();
 
 	@Getter
 	private volatile ConnectionStatus status = ConnectionStatus.OFF;
@@ -97,7 +108,10 @@ class RaidUploader
 	 */
 	synchronized void startUp(Callable<Filepath> directory)
 	{
+		running = true;
+		generation.incrementAndGet();
 		store.setDirectory(directory);
+		executor.execute(this::recoverDrafts);
 		retryTask = executor.scheduleWithFixedDelay(() ->
 		{
 			// An exception would cancel the schedule for good.
@@ -114,56 +128,139 @@ class RaidUploader
 
 	synchronized void shutDown()
 	{
+		running = false;
+		generation.incrementAndGet();
+		checks.incrementAndGet();
 		if (retryTask != null)
 		{
 			retryTask.cancel(false);
 			retryTask = null;
 		}
+		// The outbox still has them; they go when the plugin next starts.
+		for (Call call : calls)
+		{
+			call.cancel();
+		}
+		calls.clear();
 	}
 
 	/**
-	 * Saves a finished raid and, when uploading is on, uploads it.
+	 * Saves a finished raid that may still get points or chest items, so a
+	 * crash before it is logged can't lose it.
 	 */
-	void submit(RaidRecord record)
+	void saveDraft(RaidRecord record)
 	{
 		executor.execute(() ->
 		{
 			try
 			{
-				store.append(record);
+				store.saveDraft(record);
 			}
 			catch (IOException | RuntimeException e)
 			{
-				log.warn("raidlog could not save {} to {}", record.getRaid(), RaidStore.LOG_FILE, e);
-				chat("Raidlog: could not save " + nameOf(record.getRaid()) + " to file: " + e.getMessage());
+				log.warn("raidlog could not save a draft of {}", record.getRaid(), e);
 			}
-
-			if (!config.uploadEnabled())
-			{
-				return;
-			}
-			// Never upload other players' names.
-			RaidRecord body = record.toBuilder().party(null).build();
-			RaidStore.Pending pending = new RaidStore.Pending(record.getId(), record.getRaid(), gson.toJson(body));
-			try
-			{
-				store.enqueue(pending.getId(), pending.getJson());
-			}
-			catch (IOException | RuntimeException e)
-			{
-				// Still worth sending; it just won't be retried after a restart.
-				log.warn("raidlog could not add {} to the outbox", record.getRaid(), e);
-			}
-
-			HttpUrl url = endpoint("api/plugin/raids");
-			String token = config.apiToken().trim();
-			if (url == null || token.isEmpty())
-			{
-				chat("Raidlog: " + nameOf(record.getRaid()) + " is saved; set the server URL and API token in the plugin settings to upload it.");
-				return;
-			}
-			send(pending, url, token, true);
 		});
+	}
+
+	/**
+	 * Logs a finished raid: saves it to file and, when uploading is on,
+	 * uploads it.
+	 */
+	void submit(RaidRecord record)
+	{
+		executor.execute(() -> logRaid(record, true));
+	}
+
+	private void recoverDrafts()
+	{
+		List<RaidRecord> drafts;
+		try
+		{
+			drafts = store.drafts();
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.warn("raidlog could not read the drafts", e);
+			return;
+		}
+		for (RaidRecord draft : drafts)
+		{
+			log.debug("raidlog logging {} {} left from an earlier session", draft.getRaid(), draft.getId());
+			logRaid(draft, false);
+		}
+	}
+
+	/**
+	 * On the executor. A fresh raid (just finished) reports problems in chat.
+	 */
+	private void logRaid(RaidRecord record, boolean fresh)
+	{
+		String name = nameOf(record.getRaid());
+		boolean saved = false;
+		try
+		{
+			store.append(record);
+			saved = true;
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.warn("raidlog could not save {} to {}", record.getRaid(), RaidStore.LOG_FILE, e);
+			chat("Raidlog: could not save " + name + " to file: " + e.getMessage());
+		}
+
+		if (!config.uploadEnabled())
+		{
+			if (saved)
+			{
+				removeDraft(record);
+			}
+			return;
+		}
+		// Never upload other players' names.
+		RaidRecord body = record.toBuilder().party(null).build();
+		RaidStore.Pending pending = new RaidStore.Pending(record.getId(), record.getRaid(), gson.toJson(body), serverKey(), currentAccount());
+		try
+		{
+			store.enqueue(pending);
+			if (saved)
+			{
+				removeDraft(record);
+			}
+		}
+		catch (IOException | RuntimeException e)
+		{
+			// Still worth sending; the draft stays, so it is tried again after a restart.
+			log.warn("raidlog could not add {} to the outbox", record.getRaid(), e);
+		}
+
+		if (!running)
+		{
+			return;
+		}
+		HttpUrl url = endpoint("api/plugin/raids");
+		String token = config.apiToken().trim();
+		if (url == null || token.isEmpty())
+		{
+			if (fresh)
+			{
+				chat("Raidlog: " + name + " is saved; set an https server URL and API token in the plugin settings to upload it.");
+			}
+			return;
+		}
+		send(pending, url, token, fresh);
+	}
+
+	private void removeDraft(RaidRecord record)
+	{
+		try
+		{
+			store.removeDraft(record.getId());
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.warn("raidlog could not remove the draft of {}", record.getId(), e);
+		}
 	}
 
 	/**
@@ -174,9 +271,19 @@ class RaidUploader
 		executor.execute(this::sendPending);
 	}
 
+	/**
+	 * The server settings changed: ignore answers to requests made with the
+	 * old ones, and retry with the new ones.
+	 */
+	void settingsChanged()
+	{
+		generation.incrementAndGet();
+		retryNow();
+	}
+
 	private void sendPending()
 	{
-		if (!config.uploadEnabled())
+		if (!running || !config.uploadEnabled())
 		{
 			return;
 		}
@@ -196,8 +303,18 @@ class RaidUploader
 			log.warn("raidlog could not read the outbox", e);
 			return;
 		}
+		String server = serverKey();
+		String account = currentAccount();
 		for (RaidStore.Pending p : pending)
 		{
+			// A raid waits for the server and account it was meant for; an
+			// unknown account waits for the connection check.
+			if ((p.getServer() != null && !p.getServer().equals(server))
+				|| (p.getAccount() != null && !p.getAccount().equals(account)))
+			{
+				log.debug("raidlog holding {} for {} / {}", p.getId(), p.getServer(), p.getAccount());
+				continue;
+			}
 			send(p, url, token, false);
 		}
 	}
@@ -224,7 +341,10 @@ class RaidUploader
 		String token = config.apiToken().trim();
 		if (url == null || token.isEmpty())
 		{
-			setStatus(ConnectionStatus.NOT_SET_UP);
+			boolean insecure = url == null && HttpUrl.parse(config.serverUrl().trim()) != null;
+			setStatus(insecure
+				? new ConnectionStatus(ConnectionStatus.State.NOT_SET_UP, null, "The server URL must start with https://.")
+				: ConnectionStatus.NOT_SET_UP);
 			return;
 		}
 		if (!quiet)
@@ -232,11 +352,14 @@ class RaidUploader
 			setStatus(new ConnectionStatus(ConnectionStatus.State.CHECKING, null, url.host()));
 		}
 		Request request = new Request.Builder().url(url).header("Authorization", "Bearer " + token).get().build();
-		http.newCall(request).enqueue(new Callback()
+		Call checkCall = http.newCall(request);
+		calls.add(checkCall);
+		checkCall.enqueue(new Callback()
 		{
 			@Override
 			public void onFailure(Call call, IOException e)
 			{
+				calls.remove(call);
 				log.debug("raidlog connection check failed", e);
 				if (check != checks.get())
 				{
@@ -252,6 +375,7 @@ class RaidUploader
 			@Override
 			public void onResponse(Call call, Response response)
 			{
+				calls.remove(call);
 				try (ResponseBody body = response.body())
 				{
 					if (check != checks.get())
@@ -259,10 +383,14 @@ class RaidUploader
 						return;
 					}
 					JsonObject json = parse(body);
-					if (response.isSuccessful() && json != null && json.has("username"))
+					String username = string(json, "username");
+					if (response.isSuccessful() && username != null)
 					{
-						String username = json.get("username").getAsString();
-						setStatus(new ConnectionStatus(ConnectionStatus.State.CONNECTED, username, url.host()));
+						if (setStatus(new ConnectionStatus(ConnectionStatus.State.CONNECTED, username, url.host())))
+						{
+							// Raids held for this account can go now.
+							retryNow();
+						}
 						if (announce)
 						{
 							chat("Raidlog: connected to " + url.host() + " as " + username + ".");
@@ -284,14 +412,15 @@ class RaidUploader
 		});
 	}
 
-	private void setStatus(ConnectionStatus status)
+	private boolean setStatus(ConnectionStatus status)
 	{
 		if (status.equals(this.status))
 		{
-			return;
+			return false;
 		}
 		this.status = status;
 		notifyListener();
+		return true;
 	}
 
 	private void setLastUpload(String name, @Nullable String error)
@@ -320,19 +449,23 @@ class RaidUploader
 			return;
 		}
 		String name = nameOf(pending.getRaid());
+		int gen = generation.get();
 		Request request = new Request.Builder()
 			.url(url)
 			.header("Authorization", "Bearer " + token)
 			.post(RequestBody.create(JSON, pending.getJson()))
 			.build();
-		http.newCall(request).enqueue(new Callback()
+		Call upload = http.newCall(request);
+		calls.add(upload);
+		upload.enqueue(new Callback()
 		{
 			@Override
 			public void onFailure(Call call, IOException e)
 			{
+				calls.remove(call);
 				inFlight.remove(pending.getId());
 				log.debug("raidlog upload of {} failed", pending.getId(), e);
-				if (fresh)
+				if (gen == generation.get() && fresh)
 				{
 					setLastUpload(name, "could not reach " + url.host() + ". It is saved and will be retried.");
 					chat("Raidlog: could not reach " + url.host() + "; " + name + " is saved and will be uploaded later.");
@@ -342,41 +475,52 @@ class RaidUploader
 			@Override
 			public void onResponse(Call call, Response response)
 			{
+				calls.remove(call);
 				try (ResponseBody body = response.body())
 				{
 					int code = response.code();
+					boolean current = gen == generation.get();
 					if (response.isSuccessful())
 					{
 						log.debug("raidlog upload of {} done: {}", pending.getId(), code);
 						removeFromOutbox(pending);
-						setLastUpload(name, null);
-						chat("Raidlog: " + name + " logged.");
+						if (current)
+						{
+							setLastUpload(name, null);
+							chat("Raidlog: " + name + " logged.");
+						}
 						return;
 					}
 					String error = errorMessage(response, parse(body));
+					if (!current)
+					{
+						// Sent with settings since changed; the outbox keeps it.
+						log.debug("raidlog ignoring stale answer for {}: {}", pending.getId(), error);
+						return;
+					}
 					if (code == 401 || code == 403)
 					{
 						setStatus(new ConnectionStatus(ConnectionStatus.State.REJECTED, null, "The server refused the token: " + error + "."));
 					}
-					if (code >= 500 || code == 429 || code == 401 || code == 403)
+					if (isRefusal(code))
 					{
-						// The server is down or busy, or the token is wrong: the
-						// raid may go through later, once that is fixed.
+						// The server refused the raid itself; sending it again
+						// won't help. It stays in raids.jsonl and rejected/.
+						log.warn("raidlog rejected {}: {}", pending.getId(), error);
+						rejectFromOutbox(pending);
+						setLastUpload(name, error);
+						chat("Raidlog: " + name + " was not logged: " + error);
+					}
+					else
+					{
+						// Down, busy, wrong token or wrong URL: the raid may go
+						// through later, once that is fixed.
 						log.debug("raidlog upload of {} not taken yet: {}", pending.getId(), error);
 						if (fresh)
 						{
 							setLastUpload(name, error + ". It is saved and will be retried.");
 							chat("Raidlog: " + name + " was not logged yet: " + error + ". It is saved and will be retried.");
 						}
-					}
-					else
-					{
-						// The server refused the raid itself; sending it again
-						// won't help. It stays in raids.jsonl.
-						log.warn("raidlog rejected {}: {}", pending.getId(), error);
-						removeFromOutbox(pending);
-						setLastUpload(name, error);
-						chat("Raidlog: " + name + " was not logged: " + error);
 					}
 				}
 				finally
@@ -385,6 +529,27 @@ class RaidUploader
 				}
 			}
 		});
+	}
+
+	/**
+	 * Whether an HTTP status means the server refused the raid itself, so
+	 * sending it again won't help. Anything else is retried.
+	 */
+	static boolean isRefusal(int code)
+	{
+		return code == 400 || code == 413 || code == 422;
+	}
+
+	private void rejectFromOutbox(RaidStore.Pending pending)
+	{
+		try
+		{
+			store.reject(pending.getId());
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.warn("raidlog could not move {} to rejected", pending.getId(), e);
+		}
 	}
 
 	private void removeFromOutbox(RaidStore.Pending pending)
@@ -399,20 +564,56 @@ class RaidUploader
 		}
 	}
 
-	/**
-	 * The server URL from the config with path appended; null when the URL
-	 * isn't a valid http(s) URL.
-	 */
 	@Nullable
 	private HttpUrl endpoint(String path)
 	{
-		String base = config.serverUrl().trim();
+		return endpoint(config.serverUrl(), path);
+	}
+
+	/**
+	 * The server URL with path appended; null when it isn't a valid https
+	 * URL. Plain http, which would send the token in the clear, is only
+	 * allowed to this computer.
+	 */
+	@Nullable
+	static HttpUrl endpoint(String server, String path)
+	{
+		String base = server.trim();
 		if (!base.endsWith("/"))
 		{
 			base += "/";
 		}
 		HttpUrl url = HttpUrl.parse(base);
-		return url == null ? null : url.resolve(path);
+		if (url == null || (!url.isHttps() && !isLocal(url.host())))
+		{
+			return null;
+		}
+		return url.resolve(path);
+	}
+
+	private static boolean isLocal(String host)
+	{
+		return host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
+	}
+
+	/**
+	 * The server raids are sent to now, for matching outbox entries.
+	 */
+	@Nullable
+	private String serverKey()
+	{
+		HttpUrl url = endpoint("");
+		return url == null ? null : url.toString();
+	}
+
+	/**
+	 * The Raidlog account the token belongs to, when the last check found it.
+	 */
+	@Nullable
+	private String currentAccount()
+	{
+		ConnectionStatus s = status;
+		return s.getState() == ConnectionStatus.State.CONNECTED ? s.getUsername() : null;
 	}
 
 	@Nullable
@@ -426,7 +627,7 @@ class RaidUploader
 		{
 			return gson.fromJson(body.charStream(), JsonObject.class);
 		}
-		catch (JsonParseException | IllegalStateException e)
+		catch (JsonParseException | IllegalStateException | ClassCastException e)
 		{
 			return null;
 		}
@@ -434,11 +635,22 @@ class RaidUploader
 
 	private static String errorMessage(Response response, @Nullable JsonObject json)
 	{
-		if (json != null && json.has("error"))
+		String error = string(json, "error");
+		return error != null ? error : "HTTP " + response.code();
+	}
+
+	/**
+	 * A string field of a server answer; null when missing or not a string.
+	 */
+	@Nullable
+	static String string(@Nullable JsonObject json, String key)
+	{
+		if (json == null)
 		{
-			return json.get("error").getAsString();
+			return null;
 		}
-		return "HTTP " + response.code();
+		JsonElement e = json.get(key);
+		return e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isString() ? e.getAsString() : null;
 	}
 
 	private static String nameOf(String raid)
